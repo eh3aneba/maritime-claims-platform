@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
-import { ApiError, getCurrentUser, listOrganizationUsers, deactivateOrganizationUser } from "@/lib/api";
+import { ApiError, getCurrentUser, listOrganizationUsers, deactivateOrganizationUser, createOrganizationUser, getOrganizationMfaPolicy } from "@/lib/api";
 import type { CurrentUser } from "@/lib/types";
 
 export default function OrganizationUsersPage() {
@@ -20,17 +20,23 @@ export default function OrganizationUsersPage() {
   const [ticket, setTicket] = useState("");
   const [ack, setAck] = useState(false);
   const [receipt, setReceipt] = useState<number | null>(null);
+  const [policy, setPolicy] = useState<{ is_enabled: boolean; required_roles: string[] } | null>(null);
+  const [created, setCreated] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const lock = useRef(true);
 
   async function readPage(start: number) {
     setItems([]);
     setLoaded(false);
     setNext(null);
+    setPolicy(null);
     const identity = await getCurrentUser();
     setMe(identity);
     if (identity.role !== "admin") throw new ApiError(403, "Forbidden");
-    const result = await listOrganizationUsers(start);
-    if (result.items.some(row => row.organization_id !== identity.organization_id)) throw new Error("Scope mismatch");
+    const [result, currentPolicy] = await Promise.all([listOrganizationUsers(start), getOrganizationMfaPolicy()]);
+    if (currentPolicy.organization_id !== identity.organization_id ||
+        result.items.some(row => row.organization_id !== identity.organization_id)) throw new Error("Scope mismatch");
+    setPolicy(currentPolicy);
     setItems(result.items);
     setOffset(start);
     setNext(result.next_offset);
@@ -57,6 +63,8 @@ export default function OrganizationUsersPage() {
     setBusy(true);
     setError(null);
     setReceipt(null);
+    setCreated(false);
+    setCreateOpen(false);
     clearSelection();
     try { await readPage(start); } catch (e) { showError(e); }
     finally { lock.current = false; setBusy(false); }
@@ -90,6 +98,42 @@ export default function OrganizationUsersPage() {
     }
   }
 
+  async function create(form: HTMLFormElement) {
+    if (lock.current || !loaded || me?.role !== "admin" || !createOpen) return;
+    const data = new FormData(form);
+    const role = data.get("role");
+    if (role !== "claims_manager" && role !== "claims_handler") return;
+    const full_name = String(data.get("full_name") ?? "").trim();
+    const email = String(data.get("email") ?? "").trim();
+    const password = String(data.get("password") ?? "");
+    if (full_name.length < 2 || !email || password.length < 12 || data.get("approved") !== "on") return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    setReceipt(null);
+    setCreated(false);
+    form.reset();
+    setCreateOpen(false);
+    clearSelection();
+    try {
+      const result = await createOrganizationUser({ full_name, email, password, role });
+      if (result.organization_id !== me.organization_id || result.role !== role || !result.is_active) {
+        throw new Error("Unexpected creation response");
+      }
+      setCreated(true);
+      await readPage(0);
+    } catch (e) {
+      showError(e);
+      setItems([]);
+      setLoaded(false);
+      setNext(null);
+      setPolicy(null);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
   const roleLabel = (role: CurrentUser["role"]) => role === "admin" ? tr("Admin", "مدیر سامانه") :
     role === "claims_manager" ? tr("Claims Manager", "مدیر خسارت") : tr("Claims Handler", "کارشناس خسارت");
 
@@ -107,6 +151,34 @@ export default function OrganizationUsersPage() {
       <Link href="/account-security" className="secondary-button">{tr("Account security", "امنیت حساب")}</Link>
       {me?.role === "admin" && <button className="secondary-button" disabled={busy} onClick={() => void load(0)}>{tr("Reload directory", "بارگذاری فهرست")}</button>}
     </div>
+    {created && <p role="status" className="panel p-4">{tr("User created. Deliver credentials privately using an approved channel.", "کاربر ایجاد شد. اطلاعات ورود را از مسیر خصوصی و مجاز تحویل دهید.")}</p>}
+    {loaded && policy && <section className="panel space-y-2 p-4">
+      <h2 className="font-semibold">{tr("Organization MFA policy (read only)", "سیاست MFA سازمان (فقط خواندنی)")}</h2>
+      <p>{policy.is_enabled ? tr("Enabled", "فعال") : tr("Disabled", "غیرفعال")}</p>
+      {policy.is_enabled && <p>{policy.required_roles.map(role => roleLabel(role as CurrentUser["role"])).join(" / ")}</p>}
+      <p className="text-sm text-slate-600">{tr("This policy applies to designated sensitive operations, not every sign-in. The user directory and local user creation and deactivation independently require verified MFA.", "این سیاست برای عملیات حساس تعیین‌شده اعمال می‌شود، نه همه ورودها. فهرست، ایجاد و غیرفعال‌سازی کاربر نیز به‌طور مستقل نیازمند MFA تأییدشده هستند.")}</p>
+    </section>}
+    {loaded && !createOpen && <button className="primary-button" disabled={busy} onClick={() => { clearSelection(); setCreated(false); setCreateOpen(true); }}>{tr("Add claims user", "افزودن کاربر خسارت")}</button>}
+    {loaded && createOpen && <form className="panel space-y-3 p-5" onSubmit={e => { e.preventDefault(); void create(e.currentTarget); }} autoComplete="off">
+      <h2 className="font-semibold">{tr("Create claims user", "ایجاد کاربر خسارت")}</h2>
+      <p className="text-sm">{tr("Use a unique strong password and deliver it privately. This form does not send an invitation or force a password change.", "از رمز قوی و منحصربه‌فرد استفاده و آن را خصوصی تحویل دهید. این فرم دعوت‌نامه ارسال نمی‌کند و تغییر رمز را اجباری نمی‌کند.")}</p>
+      <label className="block" htmlFor="new-user-name">{tr("Full name", "نام کامل")}</label>
+      <input id="new-user-name" name="full_name" className="field" required minLength={2} maxLength={200} />
+      <label className="block" htmlFor="new-user-email">{tr("New user email", "ایمیل کاربر جدید")}</label>
+      <input id="new-user-email" name="email" className="field" dir="ltr" type="email" required />
+      <label className="block" htmlFor="new-user-password">{tr("Initial password", "رمز اولیه")}</label>
+      <input id="new-user-password" name="password" className="field" type="password" autoComplete="new-password" required minLength={12} maxLength={256} />
+      <label className="block" htmlFor="new-user-role">{tr("Claims role", "نقش خسارت")}</label>
+      <select id="new-user-role" name="role" className="field" defaultValue="claims_handler">
+        <option value="claims_handler">{tr("Claims Handler", "کارشناس خسارت")}</option>
+        <option value="claims_manager">{tr("Claims Manager", "مدیر خسارت")}</option>
+      </select>
+      <label className="flex gap-2 items-center"><input type="checkbox" name="approved" required />{tr("I confirm this authorized new membership", "عضویت جدید مجاز را تأیید می‌کنم")}</label>
+      <div className="flex gap-2">
+        <button className="primary-button" disabled={busy}>{tr("Create user", "ایجاد کاربر")}</button>
+        <button type="button" className="secondary-button" onClick={() => setCreateOpen(false)}>{tr("Cancel", "لغو")}</button>
+      </div>
+    </form>}
     {receipt !== null && <p role="status" className="panel p-4">{tr("Local sessions revoked:", "نشست‌های محلی لغوشده:")} <span dir="ltr">{receipt}</span>. {tr("External identity and integrations were not revoked.", "هویت و اتصال‌های خارجی لغو نشده‌اند.")}</p>}
     {loaded && <section className="panel overflow-x-auto">
       <table className="data-table">
@@ -116,7 +188,7 @@ export default function OrganizationUsersPage() {
           <td>{row.full_name}</td><td dir="ltr">{row.email}</td><td>{roleLabel(row.role)}</td>
           <td>{row.is_active ? tr("Active", "فعال") : tr("Inactive", "غیرفعال")}</td>
           <td>{row.id !== me?.id && row.role !== "admin" && row.is_active &&
-            <button className="secondary-button" disabled={busy} onClick={() => { clearSelection(); setSelected(row); }}>{tr("Deactivate", "غیرفعال‌سازی")}</button>}</td>
+            <button className="secondary-button" disabled={busy || createOpen} onClick={() => { clearSelection(); setSelected(row); }}>{tr("Deactivate", "غیرفعال‌سازی")}</button>}</td>
         </tr>)}</tbody>
       </table>
       <div className="flex gap-2 p-4">
