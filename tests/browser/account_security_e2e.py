@@ -59,10 +59,10 @@ def main():
         assert page.evaluate("(secrets) => !secrets.some(s => JSON.stringify(localStorage).includes(s) || JSON.stringify(sessionStorage).includes(s))", [secret, recovery])
         page.get_by_role("button", name="I have saved the codes — hide").click()
         expect(codes).to_have_count(0)
-        page.get_by_role("button", name="FA").click()
+        page.get_by_role("button", name="FA", exact=True).click()
         expect(page.get_by_role("heading", name="امنیت حساب")).to_be_visible()
         expect(page.locator("html")).to_have_attribute("dir", "rtl")
-        page.get_by_role("button", name="EN").click()
+        page.get_by_role("button", name="EN", exact=True).click()
         # New browser context must not inherit the verified session.
         second = browser.new_page()
         second.goto(BASE + "/login")
