@@ -97,9 +97,9 @@ def main():
         sign_in(handler, slug, handler_email, handler_password)
 
         page.get_by_role("link", name="Users", exact=True).click()
-        expect(page.get_by_role("alert")).to_contain_text("Access denied")
+        expect(page.locator("main#main-content").get_by_role("alert")).to_contain_text("Access denied")
         expect(page.get_by_role("table")).to_have_count(0)
-        page.get_by_role("link", name="Account security", exact=True).first.click()
+        page.locator("main#main-content").get_by_role("link", name="Account security", exact=True).click()
         expect(page.get_by_test_id("totp-state")).to_have_text("Not enrolled")
         page.get_by_role("button", name="Start authenticator setup").click()
         setup = page.get_by_test_id("setup-key")
