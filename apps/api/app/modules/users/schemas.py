@@ -24,6 +24,11 @@ class UserRead(BaseModel):
     is_active: bool
 
 
+class UserListRead(BaseModel):
+    items: list[UserRead]
+    next_offset: int | None = None
+
+
 class UserDeactivateRequest(BaseModel):
     """Explicit, privacy-safe human change ticket; never a free-text secret."""
 

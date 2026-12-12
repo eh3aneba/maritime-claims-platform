@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,10 +20,36 @@ from app.modules.users.schemas import (
     UserDeactivateRead,
     UserDeactivateRequest,
     UserRead,
+    UserListRead,
 )
 from app.modules.users.service import DuplicateUserError, create_user_in_organization
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+@router.get("", response_model=UserListRead)
+def list_organization_users(
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    current_context: CurrentAuthContext,
+    current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=10000)] = 0,
+) -> UserListRead:
+    """Bounded same-tenant membership directory; no credentials or session IDs."""
+    enforce_current_mfa_for_context(db, context=current_context)
+    response.headers["Cache-Control"] = "no-store"
+    rows = list(db.scalars(
+        select(User)
+        .where(User.organization_id == current_user.organization_id, User.deleted_at.is_(None))
+        .order_by(User.email, User.id)
+        .offset(offset)
+        .limit(limit + 1)
+    ))
+    return UserListRead(
+        items=[UserRead.model_validate(row) for row in rows[:limit]],
+        next_offset=offset + limit if len(rows) > limit and offset + limit <= 10000 else None,
+    )
 
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)

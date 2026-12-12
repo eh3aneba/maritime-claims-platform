@@ -105,6 +105,21 @@ export function revokeAccountTotp(id: string) {
   });
 }
 
+export function listOrganizationUsers(offset = 0) {
+  return apiFetch<{ items: CurrentUser[]; next_offset: number | null }>(
+    `/users?offset=${offset}&limit=50`, { cache: "no-store" },
+  );
+}
+export function deactivateOrganizationUser(id: string, ticket: string) {
+  return apiFetch<{
+    id: string; is_active: false; newly_deactivated: boolean; sessions_revoked: number;
+    external_identity_deprovisioned: false; external_integrations_disabled: false;
+  }>(`/users/${encodeURIComponent(id)}/deactivate`, {
+    method: "POST", cache: "no-store",
+    body: JSON.stringify({ change_ticket_ref: ticket, confirmation: "DEACTIVATE_USER" }),
+  });
+}
+
 export function listClaims(params?: URLSearchParams) {
   const query = params?.toString();
   return apiFetch<ClaimListResponse>(`/claims${query ? `?${query}` : ""}`);
