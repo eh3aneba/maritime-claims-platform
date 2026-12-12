@@ -56,8 +56,12 @@ def list_organization_users(
 def create_user(
     payload: UserCreate,
     db: Annotated[Session, Depends(get_db)],
+    current_context: CurrentAuthContext,
     current_user: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
 ) -> UserRead:
+    # Creating an account changes tenant access. Require verified MFA even
+    # when the optional organization policy is disabled.
+    enforce_current_mfa_for_context(db, context=current_context)
     try:
         user = create_user_in_organization(db, organization_id=current_user.organization_id, payload=payload)
     except DuplicateUserError as exc:

@@ -110,6 +110,18 @@ export function listOrganizationUsers(offset = 0) {
     `/users?offset=${offset}&limit=50`, { cache: "no-store" },
   );
 }
+export function createOrganizationUser(payload: {
+  full_name: string; email: string; password: string; role: "claims_manager" | "claims_handler";
+}) {
+  return apiFetch<CurrentUser>("/users", {
+    method: "POST", cache: "no-store", body: JSON.stringify(payload),
+  });
+}
+export function getOrganizationMfaPolicy() {
+  return apiFetch<{ organization_id: string; is_enabled: boolean; required_roles: string[] }>(
+    "/auth/mfa-policy", { cache: "no-store" },
+  );
+}
 export function deactivateOrganizationUser(id: string, ticket: string) {
   return apiFetch<{
     id: string; is_active: false; newly_deactivated: boolean; sessions_revoked: number;

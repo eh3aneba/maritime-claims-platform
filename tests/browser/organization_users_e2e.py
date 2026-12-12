@@ -87,14 +87,11 @@ def main():
         sign_in(page, slug, admin_email, admin_password)
         me = page.request.get(API + "/auth/me")
         assert me.status == 200 and me.json()["role"] == "admin"
-        created = page.request.post(API + "/users", data={
+        denied = page.request.post(API + "/users", data={
             "email": handler_email, "full_name": "Fictional Handler",
             "password": handler_password, "role": "claims_handler",
         })
-        assert created.status == 201
-        assert created.json()["organization_id"] == me.json()["organization_id"]
-        handler = browser.new_page()
-        sign_in(handler, slug, handler_email, handler_password)
+        assert denied.status == 403
 
         page.get_by_role("link", name="Users", exact=True).click()
         expect(page.locator("main#main-content").get_by_role("alert")).to_contain_text("Access denied")
@@ -116,7 +113,20 @@ def main():
         page.get_by_role("link", name="Users", exact=True).click()
         directory = page.get_by_role("table", name="Membership directory")
         expect(directory).to_be_visible()
+        expect(directory.locator("tbody tr")).to_have_count(1)
+        expect(page.get_by_role("heading", name="Organization MFA policy (read only)")).to_be_visible()
+        page.get_by_role("button", name="Add claims user", exact=True).click()
+        page.get_by_label("Full name", exact=True).fill("Fictional Handler")
+        page.get_by_label("New user email", exact=True).fill(handler_email)
+        page.get_by_label("Initial password", exact=True).fill(handler_password)
+        page.get_by_label("Claims role", exact=True).select_option("claims_handler")
+        page.get_by_label("I confirm this authorized new membership", exact=True).check()
+        page.get_by_role("button", name="Create user", exact=True).click()
+        expect(page.get_by_text("User created.", exact=False)).to_be_visible()
         expect(directory.locator("tbody tr")).to_have_count(2)
+        expect(page.get_by_label("Initial password", exact=True)).to_have_count(0)
+        handler = browser.new_page()
+        sign_in(handler, slug, handler_email, handler_password)
         own = directory.get_by_role("row").filter(has_text=admin_email)
         expect(own.get_by_role("button")).to_have_count(0)
         row = directory.get_by_role("row").filter(has_text=handler_email)

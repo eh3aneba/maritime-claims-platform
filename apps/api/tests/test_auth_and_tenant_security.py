@@ -2,6 +2,7 @@ from datetime import date
 from uuid import UUID
 
 from app.core.security import create_access_token, hash_password
+from app.modules.auth import mfa
 from app.modules.auth.models import AuthSession
 from app.modules.auth.service import create_auth_session
 from app.modules.claims.models import Claim
@@ -128,7 +129,7 @@ def test_same_email_can_exist_in_different_organizations_but_login_is_unambiguou
     assert right_org.status_code == 200
 
 
-def test_admin_can_create_user_only_in_own_organization() -> None:
+def test_admin_can_create_user_only_in_own_organization(monkeypatch) -> None:
     org_a, _, _, _ = seed_identity_data()
     assert (
         client.post(
@@ -142,6 +143,26 @@ def test_admin_can_create_user_only_in_own_organization() -> None:
         == 200
     )
 
+    payload = {
+        "email": "claims@example.com",
+        "full_name": "Claims Handler",
+        "password": "Another-Strong-Password-2026",
+        "role": "claims_handler",
+    }
+    denied = client.post("/api/v1/users", json=payload)
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["code"] == "mfa_enrollment_required"
+    enrollment = client.post("/api/v1/auth/mfa/totp/enroll")
+    assert enrollment.status_code == 201
+    factor = enrollment.json()["factor_id"]
+    secret = enrollment.json()["secret"]
+    step = mfa._current_time_step()
+    assert client.post(f"/api/v1/auth/mfa/totp/{factor}/confirm",
+                       json={"code": mfa._totp_code(secret, step)}).status_code == 200
+    assert client.post("/api/v1/users", json=payload).status_code == 403
+    monkeypatch.setattr(mfa, "_current_time_step", lambda period_seconds=30: step + 1)
+    assert client.post("/api/v1/auth/mfa/totp/verify",
+                       json={"code": mfa._totp_code(secret, step + 1)}).status_code == 200
     response = client.post(
         "/api/v1/users",
         json={
