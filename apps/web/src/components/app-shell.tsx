@@ -261,7 +261,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 sm:gap-3">
             <LanguageSwitcher compact />
             <span className="hidden text-sm text-slate-500 sm:inline">{roleLabel}</span>
-            <div className="grid h-9 w-9 place-items-center rounded-full bg-slate-900 text-xs font-bold text-white" dir="ltr">{user.full_name.split(" ").slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</div>
+            <Link href="/account-security" aria-label={direction === "rtl" ? "امنیت حساب" : "Account security"} aria-current={pathname === "/account-security" ? "page" : undefined} className="flex shrink-0 items-center gap-2 rounded-lg text-sm font-semibold text-slate-700 hover:text-cyan-800">
+              <span className="hidden xl:inline">{direction === "rtl" ? "امنیت حساب" : "Account security"}</span>
+              <span className="grid h-9 w-9 place-items-center rounded-full bg-slate-900 text-xs font-bold text-white" dir="ltr">{user.full_name.split(" ").slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
+            </Link>
           </div>
         </header>
         <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1500px] px-5 py-7 outline-none md:px-8">{children}</main>

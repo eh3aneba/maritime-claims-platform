@@ -54,6 +54,57 @@ export function getCurrentUser() {
   return apiFetch<CurrentUser>("/auth/me");
 }
 
+// Self-service security calls use the existing authenticated cookie transport.
+// Never cache factor enrollment or recovery-code responses.
+export type AccountSecuritySession = {
+  id: string;
+  mfa_verified_at?: string | null;
+  mfa_method?: string | null;
+  mfa_factor_id?: string | null;
+};
+export type AccountTotpFactor = { id: string; confirmed_at?: string | null };
+export function getAccountSecuritySession() {
+  return apiFetch<AccountSecuritySession>("/auth/session", { cache: "no-store" });
+}
+export async function getAccountTotpFactor(): Promise<AccountTotpFactor | null> {
+  try {
+    return await apiFetch<AccountTotpFactor>("/auth/mfa/totp/factor", { cache: "no-store" });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+export function enrollAccountTotp() {
+  return apiFetch<{ factor_id: string; secret: string }>("/auth/mfa/totp/enroll", {
+    method: "POST", cache: "no-store",
+  });
+}
+export function confirmAccountTotp(id: string, code: string) {
+  return apiFetch<AccountTotpFactor>(`/auth/mfa/totp/${encodeURIComponent(id)}/confirm`, {
+    method: "POST", body: JSON.stringify({ code }), cache: "no-store",
+  });
+}
+export function verifyAccountTotp(code: string) {
+  return apiFetch<AccountSecuritySession>("/auth/mfa/totp/verify", {
+    method: "POST", body: JSON.stringify({ code }), cache: "no-store",
+  });
+}
+export function regenerateAccountRecoveryCodes() {
+  return apiFetch<{ recovery_codes: string[] }>("/auth/mfa/recovery-codes/regenerate", {
+    method: "POST", cache: "no-store",
+  });
+}
+export function verifyAccountRecoveryCode(code: string) {
+  return apiFetch<AccountSecuritySession>("/auth/mfa/recovery-codes/verify", {
+    method: "POST", body: JSON.stringify({ code }), cache: "no-store",
+  });
+}
+export function revokeAccountTotp(id: string) {
+  return apiFetch<void>(`/auth/mfa/totp/${encodeURIComponent(id)}/revoke`, {
+    method: "POST", cache: "no-store",
+  });
+}
+
 export function listClaims(params?: URLSearchParams) {
   const query = params?.toString();
   return apiFetch<ClaimListResponse>(`/claims${query ? `?${query}` : ""}`);
