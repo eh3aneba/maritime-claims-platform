@@ -1,9 +1,9 @@
-"""Hosted synthetic same-schema backend rollback. Never a release approval.
+"""Hosted synthetic same-schema runtime rollback. Never a release approval.
 
-Rebuild the protected base from its exact checkout, swap only backend runtime
-images in the already-admitted fictional Compose project, keep PG/Evidence
-volumes unchanged. No old seed, migrations, DB restore, registry publishing
-or customer environment. The web source must be identical across revisions.
+Rebuild the protected base from its exact checkout, swap six backend runtime
+images and, if Web source differs, the matching previous Web image. Keep
+PG/Evidence volumes and shared build inputs unchanged. No old seed, migrations,
+DB restore, registry publishing or customer environment.
 """
 from __future__ import annotations
 
@@ -137,17 +137,49 @@ def validate_scope(env):
     actual = run(["git", "rev-parse", "HEAD"], "candidate_sha")
     require(SHA.fullmatch(actual) and actual != BASE, "distinct_candidate")
     require(run(["git", "merge-base", BASE, actual], "base_ancestry") == BASE, "base_ancestry")
-    # Strictly same tracked migration tree, deployment config, frontend and
-    # backend dependencies/Dockerfile; only test this compatible release pair.
+    # Shared build/dependency/config inputs and schema must remain identical.
+    # Only Web application source may differ; the previous Web image must
+    # then be rebuilt from BASE and swapped alongside the previous backend.
     run(["git", "diff", "--quiet", BASE, actual, "--", "docker-compose.yml",
          "apps/api/alembic", "apps/api/alembic.ini", "apps/api/Dockerfile",
          "apps/api/requirements.txt", "apps/api/requirements.lock",
-         "apps/api/pyproject.toml", "apps/web"], "schema_and_shared_build_inputs")
+         "apps/api/pyproject.toml", "apps/web", ":(exclude)apps/web/src/**"],
+        "schema_and_shared_build_inputs")
     return actual
+
+
+def web_rollback_required(actual):
+    return bool(run(["git", "diff", "--name-only", BASE, actual, "--",
+                     "apps/web/src"], "web_source_comparison"))
+
+
+def read_previous_web(env):
+    # A healthy login route alone does not prove the previous UI can actually
+    # authenticate against the previous API and display the fictional claim.
+    # Do not log exception text, credentials, page contents or screenshots.
+    try:
+        from playwright.sync_api import expect, sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.goto("http://127.0.0.1:3000/login", wait_until="networkidle")
+                page.get_by_label("Organization").fill(env["MCRI_DEMO_ORG_SLUG"])
+                page.get_by_label("Email").fill(env["MCRI_DEMO_EMAIL"])
+                page.get_by_label("Password").fill(env["MCRI_DEMO_PASSWORD"])
+                page.get_by_role("button", name="Sign in", exact=True).click()
+                page.wait_for_url("**/dashboard")
+                expect(page.get_by_role("heading", name="Dashboard", exact=True)).to_be_visible()
+                expect(page.get_by_text("MT ORION", exact=True).first).to_be_visible()
+            finally:
+                browser.close()
+    except Exception:
+        raise RollbackError("previous_web_authenticated_read_failed") from None
 
 
 def observe(env):
     actual = validate_scope(env)
+    replace_web = web_rollback_required(actual)
     docker_target.observe()
     before = readiness.observe(env_file=ENV_FILE)
     require(readiness.evaluate(before, release_sha=actual)["compose_status_complete"], "candidate_ready")
@@ -181,16 +213,32 @@ def observe(env):
                 tags[target], built[target] = tag, image
 
             expected = {service: built[target] for service, target in BACKEND.items()}
+            service_tags = {service: tags[target] for service, target in BACKEND.items()}
+            if replace_web:
+                web_tag = "mcri-ci-first-manual-previous-web:" + BASE[:16]
+                iid_file = temp / "web.iid"
+                run(["docker", "build", "--target", "runner",
+                     "--build-arg", "NEXT_PUBLIC_API_BASE_URL=" + env["NEXT_PUBLIC_API_BASE_URL"],
+                     "--label", "org.opencontainers.image.revision=" + BASE,
+                     "--iidfile", str(iid_file), "-t", web_tag, str(checkout / "apps/web")],
+                    "previous_web_build", timeout=900)
+                image = iid_file.read_text().strip()
+                require(IMAGE_ID.fullmatch(image) and
+                        run(["docker", "image", "inspect", "--format", "{{.Id}}", web_tag],
+                            "previous_web_image_id") == image, "previous_web_image_identity")
+                expected["web"] = image
+                service_tags["web"] = web_tag
+
             require(all(candidate_images[service] != image for service, image in expected.items()),
                     "distinct_rollback_images")
             override = temp / "rollback.json"
             override.write_text(json.dumps({"services": {
-                service: {"image": tags[target]} for service, target in BACKEND.items()
+                service: {"image": tag} for service, tag in service_tags.items()
             }}))
-            # Do not run seed, migrate or preflight again; no DB/container
-            # recreation beyond the six fixed backend runtime service names.
+            # Only six fixed backend services, plus Web when its source changed.
+            # Never run seed, migrate or preflight or recreate PG/Evidence custody.
             compose("up", "-d", "--no-deps", "--no-build", "--pull", "never",
-                    "--force-recreate", *BACKEND, override=override, timeout=180)
+                    "--force-recreate", *service_tags, override=override, timeout=180)
             for attempt in range(40):
                 after = readiness.observe(env_file=ENV_FILE)
                 if readiness.evaluate(after, release_sha=actual)["compose_status_complete"]:
@@ -200,11 +248,13 @@ def observe(env):
                 raise RollbackError("rollback_stack_unready")
             observed = inspect_image_ids(after)
             after_ids = _service_ids(after)
-            require(all(observed[s] == expected[s] and after_ids[s] != original_ids[s] for s in BACKEND),
+            require(all(observed[s] == expected[s] and after_ids[s] != original_ids[s] for s in expected),
                     "actual_rollback_image_readback")
             require(all(observed[s] == candidate_images[s] and after_ids[s] == original_ids[s]
-                        for s in original_ids if s not in BACKEND), "non_target_containers_preserved")
+                        for s in original_ids if s not in expected), "non_target_containers_preserved")
             require(read_originals(env) == original_bytes, "authenticated_originals_preserved")
+            if replace_web:
+                read_previous_web(env)
             recovered, new_audit, after_revision = snapshot()
             require(recovered == source and revision == after_revision, "business_lineage_preserved")
             require(all(new_audit.get(k) == v for k, v in audit.items()), "prior_audit_preserved")
@@ -212,11 +262,14 @@ def observe(env):
             run(["git", "worktree", "remove", "--force", str(checkout)], "previous_checkout_cleanup")
 
     return {
-        "schema": "mcri-first-manual-synthetic-backend-rollback-v1",
+        "schema": ("mcri-first-manual-synthetic-runtime-rollback-v2" if replace_web
+                   else "mcri-first-manual-synthetic-backend-rollback-v1"),
         "from_sha": actual, "to_sha": BASE, "app_env": "pilot",
         "backend_services_recreated_and_image_ids_matched": len(BACKEND),
         "non_target_containers_preserved": True,
-        "web_source_unchanged": True,
+        "web_source_unchanged": not replace_web,
+        "web_image_recreated_and_matched": replace_web,
+        "previous_web_authenticated_read_verified": replace_web,
         "migration_revision_unchanged": True,
         "business_lineage_and_prior_audit_preserved": True,
         "authenticated_original_document_hashes_preserved": True,
@@ -239,7 +292,7 @@ def main():
     except (RollbackError, OSError, ValueError, RuntimeError) as exc:
         print("NO-GO: " + (str(exc) if type(exc) is RollbackError else "rollback_observation_rejected"), file=sys.stderr)
         return 2
-    print("PASS: synthetic same-schema backend image rollback and preserved claim lineage; NOT production rollback approval.")
+    print("PASS: synthetic same-schema runtime image rollback and preserved claim lineage; NOT production rollback approval.")
     return 0
 
 
