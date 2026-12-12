@@ -137,6 +137,30 @@ def main() -> None:
         expect(page.locator("html")).to_have_attribute("dir", "ltr")
         expect(page.get_by_role("heading", name="Claims")).to_be_visible()
 
+        # A short desktop viewport must keep the final navigation item and
+        # account footer independently reachable, including in RTL.
+        page.set_viewport_size({"width": 1280, "height": 600})
+        sidebar = page.locator("aside").filter(has=page.locator('a[href="/outreach"]'))
+        expect(sidebar).to_be_visible()
+        nav = sidebar.locator("nav")
+        outreach = nav.locator('a[href="/outreach"]')
+        for language, direction, sign_out in (
+            ("EN", "ltr", "Sign out"),
+            ("FA", "rtl", "خروج"),
+        ):
+            if direction == "rtl":
+                page.get_by_role("button", name=language).click()
+            expect(page.locator("html")).to_have_attribute("dir", direction)
+            footer_action = sidebar.get_by_role("button", name=sign_out)
+            expect(footer_action).to_be_visible()
+            assert nav.evaluate("(el) => el.scrollHeight > el.clientHeight")
+            outreach.scroll_into_view_if_needed()
+            expect(outreach).to_be_in_viewport(ratio=1)
+            # Trial click checks hit testing without navigating or signing out.
+            outreach.click(trial=True)
+            footer_action.click(trial=True)
+            assert outreach.bounding_box()["y"] + outreach.bounding_box()["height"] <= footer_action.bounding_box()["y"]
+
         assert not mutating_requests, f"Accessibility/localization interactions must not mutate APIs: {mutating_requests}"
         browser.close()
 
