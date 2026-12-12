@@ -1,2 +1,13 @@
 # Phase 17.5-AC false positive: a non-secret test request-key literal in historical PR commit.
 26857e959dd869b57b25467c76afeb7732ba8583:apps/api/tests/test_external_document_source_due_tick_observation.py:generic-api-key:368
+
+# #764: provisional owner-reviewed historical fixtures; synthetic development only.
+# See docs/operations/PILOT_HISTORICAL_SECRET_DISPOSITION.md; independent review remains pending.
+2b431ca8a3d1af6e992c9f8b3084fb6467f85d80:apps/api/tests/test_ce_report_intelligence.py:generic-api-key:23
+5eedba6e7a9f39778e41e01633d1670cd23cbb8e:apps/api/tests/test_mt_orion_end_to_end_pilot.py:generic-api-key:56
+90c75c88c2eae39e020e593f6f32d2448e1838a2:.github/workflows/production-deployment-policy.yml:generic-api-key:41
+92763d09363d92ff27a18c5e32a745a0f1f234e8:apps/api/tests/test_maintenance_workshop_intelligence.py:generic-api-key:21
+9c4e465b9fa2677aac5df915984bd0aea5b0588c:apps/api/tests/test_claims_api.py:generic-api-key:14
+b03f9b607be7839d4aa666503017c1737275bfab:apps/api/tests/test_auth_and_tenant_security.py:generic-api-key:18
+d0554233a3e3b343dbf9c6a6ab642ba296e3b06f:apps/api/tests/test_financial_intelligence.py:generic-api-key:16
+d60e2f34395490f2f475afb3222d0b68c12dd14e:apps/api/tests/test_chronology_engine.py:generic-api-key:20
