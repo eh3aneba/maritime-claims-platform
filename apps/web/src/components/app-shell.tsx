@@ -261,6 +261,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2 sm:gap-3">
             <LanguageSwitcher compact />
             <span className="hidden text-sm text-slate-500 sm:inline">{roleLabel}</span>
+            {user.role === "admin" && <Link href="/organization-users" className="secondary-button" aria-current={pathname === "/organization-users" ? "page" : undefined}>{direction === "rtl" ? "کاربران" : "Users"}</Link>}
             <Link href="/account-security" aria-label={direction === "rtl" ? "امنیت حساب" : "Account security"} aria-current={pathname === "/account-security" ? "page" : undefined} className="flex shrink-0 items-center gap-2 rounded-lg text-sm font-semibold text-slate-700 hover:text-cyan-800">
               <span className="hidden xl:inline">{direction === "rtl" ? "امنیت حساب" : "Account security"}</span>
               <span className="grid h-9 w-9 place-items-center rounded-full bg-slate-900 text-xs font-bold text-white" dir="ltr">{user.full_name.split(" ").slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>

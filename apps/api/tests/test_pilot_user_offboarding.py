@@ -192,3 +192,33 @@ def test_external_identity_session_and_delayed_token_fail_after_deactivation(mon
     assert replay.json()["sessions_revoked"] == 1
     with TestingSessionLocal() as db:
         assert db.get(AuthSession, delayed_sid).revoked_at is not None
+
+
+def test_directory_requires_verified_admin_and_is_tenant_bounded(monkeypatch):
+    org_id, admin_id, target_id, _other_org, other_id = _seed_users()
+    admin_token, _ = _login("alpha-session", "alpha-admin-session@example.com")
+    handler_token, _ = _login("alpha-session", "alpha-handler-session@example.com")
+    path = "/api/v1/users"
+    assert client.get(path, headers={"Authorization": f"Bearer {admin_token}"}).status_code == 403
+    assert client.get(path, headers={"Authorization": f"Bearer {handler_token}"}).status_code == 403
+    headers, _ = _verified_admin(monkeypatch)
+    result = client.get(path, headers=headers)
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    body = result.json()
+    assert body["next_offset"] is None
+    assert {row["id"] for row in body["items"]} == {str(admin_id), str(target_id)}
+    assert all(row["organization_id"] == str(org_id) for row in body["items"])
+    assert all(set(row) == {"id", "organization_id", "email", "full_name", "role", "is_active"} for row in body["items"])
+    assert str(other_id) not in result.text
+    first = client.get(path, params={"limit": 1}, headers=headers).json()
+    second = client.get(path, params={"limit": 1, "offset": first["next_offset"]}, headers=headers).json()
+    assert first["next_offset"] == 1
+    assert second["next_offset"] is None
+    assert first["items"][0]["id"] != second["items"][0]["id"]
+    assert client.get(path, params={"limit": 101}, headers=headers).status_code == 422
+    assert client.get(path, params={"offset": -1}, headers=headers).status_code == 422
+    assert _deactivate(headers, target_id).status_code == 200
+    rows = client.get(path, headers=headers).json()["items"]
+    assert next(row for row in rows if row["id"] == str(target_id))["is_active"] is False
+    assert client.get(path, headers={"Authorization": f"Bearer {admin_token}"}).status_code == 403
