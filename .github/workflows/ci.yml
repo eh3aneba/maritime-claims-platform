@@ -414,6 +414,8 @@ jobs:
           # HM-03 actual conflicting engineer/workshop alarm statements are
           # separately retained, with NO unreviewed automatic time resolution.
           python tests/browser/hm_multidoc_conflicting_alarm_e2e.py
+          # Separate synthetic organization; no mutation of the MT ORION tenant.
+          python tests/browser/organization_users_e2e.py
 
       - name: Capture container diagnostics
         if: failure()
