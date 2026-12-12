@@ -168,8 +168,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-[#f5f7f9] text-slate-900">
       <a href="#main-content" className="skip-link">{skipLabel}</a>
 
-      <aside className={`fixed inset-y-0 z-20 hidden w-64 border-slate-200 bg-[#0b1f2a] text-white lg:block ${sidebarSide}`}>
-        <div className="border-b border-white/10 px-6 py-6">
+      <aside className={`fixed inset-y-0 z-20 hidden w-64 flex-col border-slate-200 bg-[#0b1f2a] text-white lg:flex ${sidebarSide}`}>
+        <div className="shrink-0 border-b border-white/10 px-6 py-6">
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-white/15 bg-white/10 text-sm font-bold" dir="ltr">MC</div>
             <div>
@@ -178,10 +178,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         </div>
-        <nav aria-label={mobileNavLabel} className="px-3 py-5">
+        <nav aria-label={mobileNavLabel} className="min-h-0 flex-1 overflow-y-auto px-3 py-5">
           {navLinks()}
         </nav>
-        <div className="absolute inset-x-0 bottom-0 border-t border-white/10 p-4">
+        <div className="shrink-0 border-t border-white/10 p-4">
           <div className="rounded-lg bg-white/6 p-3">
             <div className="truncate text-sm font-medium">{user.full_name}</div>
             <div className="mt-1 truncate text-xs text-slate-400" dir="ltr">{user.email}</div>
