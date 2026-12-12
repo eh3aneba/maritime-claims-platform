@@ -77,12 +77,25 @@ def status(sha: str) -> tuple[list[dict], dict]:
     return items, readiness.evaluate(items, release_sha=sha)
 
 
+def rollback_proof_matches_scope(prior: dict, actual: str) -> bool:
+    web_changed = rollback.web_rollback_required(actual)
+    if web_changed:
+        return (prior.get("schema") == "mcri-first-manual-synthetic-runtime-rollback-v2"
+                and prior.get("web_source_unchanged") is False
+                and prior.get("web_image_recreated_and_matched") is True
+                and prior.get("previous_web_authenticated_read_verified") is True)
+    return (prior.get("schema") == "mcri-first-manual-synthetic-backend-rollback-v1"
+            and prior.get("web_source_unchanged") is True
+            and prior.get("web_image_recreated_and_matched") is False
+            and prior.get("previous_web_authenticated_read_verified") is False)
+
+
 def validate_scope(env: dict[str, str]) -> str:
     demand(env.get("MCRI_CI_FIRST_MANUAL_FAULT_PROBE") == "1"
            and admitted_source(ENV_FILE, env), "not_an_admitted_hosted_synthetic_pilot")
     actual = run(["git", "rev-parse", "HEAD"], "current_checkout")
     demand(SHA.fullmatch(actual) is not None, "invalid_candidate_sha")
-    # A prior CI step genuinely exercised the bounded six-backend rollback.
+    # A prior CI step exercised six-backend or paired Web/backend rollback.
     # A marker file is evidence of the expected step, not operator attestation.
     demand(PRIOR_PROOF.is_file() and not PRIOR_PROOF.is_symlink()
            and PRIOR_PROOF.stat().st_size <= 8192, "rollback_stage_missing")
@@ -90,7 +103,7 @@ def validate_scope(env: dict[str, str]) -> str:
         prior = json.loads(PRIOR_PROOF.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise FaultProbeError("rollback_stage_invalid") from None
-    demand(prior.get("schema") == "mcri-first-manual-synthetic-backend-rollback-v1"
+    demand(rollback_proof_matches_scope(prior, actual)
            and prior.get("from_sha") == actual
            and prior.get("app_env") == "pilot"
            and prior.get("pilot_authorized") is False

@@ -78,6 +78,8 @@ jobs:
           python -m pip install --require-hashes -r tests/browser/requirements.lock
           python -m pip check
           python -m playwright install --with-deps chromium
+      - name: Verify rollback scope regression tests
+        run: python -m unittest scripts.tests.test_pilot_ci_first_manual_rollback scripts.tests.test_pilot_ci_first_manual_fault_probe -v
       - name: Generate private synthetic-only pilot dotenv from committed template
         run: |
           set -euo pipefail
@@ -159,7 +161,7 @@ jobs:
           sha="$(git rev-parse HEAD)"
           python scripts/pilot_ci_resume_probe.py --env-file .env.first-manual-ci --release-sha "$sha" --output artifacts/first-manual-ci/resume.json
           python scripts/pilot_rc_running_ai_env_readback.py --env-file .env.first-manual-ci --release-sha "$sha" --require-manual-hm-pilot --output artifacts/first-manual-ci/resumed-runtime.json
-      - name: Exercise previous exact-base backend image rollback without DB downgrade
+      - name: Exercise previous exact-base runtime image rollback without DB downgrade
         env:
           MCRI_CI_FIRST_MANUAL_RECOVERY: "1"
           MCRI_CI_FIRST_MANUAL_ROLLBACK: "1"
