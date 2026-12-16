@@ -2,6 +2,8 @@
 
 Monorepo for the H&M Machinery Claims MVP.
 
+See the [H&M product roadmap](docs/roadmap/SEECLAIMS_HM_PRODUCT_ROADMAP.md) for the handler workflow, repair cost review, independent benchmark and design partner plan.
+
 ## Current status
 
 **Execution-policy update (2026-10-25):** The 25 October strategic
