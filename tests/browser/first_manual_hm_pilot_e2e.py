@@ -6,10 +6,12 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import sys
 import time
-from zipfile import is_zipfile
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile, is_zipfile
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -30,6 +32,56 @@ def require(condition, label: str) -> None:
 def result(response, label: str):
     require(response.ok, label + "_http_" + str(response.status))
     return response.json()
+
+
+def review_aid_rows(workbook: ZipFile, name: str) -> list[list[str]]:
+    """Read the actual static OpenXML cells, not the API's export metadata."""
+    main_ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    doc_rel_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    package_rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    sheets = ET.fromstring(workbook.read("xl/workbook.xml"))
+    sheet = next(s for s in sheets.iter(main_ns + "sheet") if s.get("name") == name)
+    rel_id = sheet.attrib[doc_rel_ns + "id"]
+    relationships = ET.fromstring(workbook.read("xl/_rels/workbook.xml.rels"))
+    target = next(r.attrib["Target"] for r in relationships.iter(package_rel_ns + "Relationship")
+                  if r.get("Id") == rel_id)
+    path = target.lstrip("/") if target.startswith("/") else posixpath.join("xl", target)
+    data = ET.fromstring(workbook.read(path))
+    rows = []
+    for row in data.iter(main_ns + "row"):
+        values = []
+        for cell in row.findall(main_ns + "c"):
+            require(cell.find(main_ns + "f") is None, "review_aid_static_cells")
+            # The current openpyxl renderer writes literal strings inline.
+            kind = cell.get("t", "n")
+            require(kind in ("inlineStr", "n", "b", "str"), "review_aid_cell_type")
+            if kind == "inlineStr":
+                values.append("".join(t.text or "" for t in cell.iter(main_ns + "t")))
+            else:
+                values.append(cell.findtext(main_ns + "v", default=""))
+        rows.append(values)
+    return rows
+
+
+def verify_review_aid(payload: bytes, missing_policy: list[dict]) -> None:
+    with ZipFile(BytesIO(payload)) as workbook:
+        summary = dict(review_aid_rows(workbook, "Pack Summary")[1:])
+        require(summary["Vessel"] == "MT ORION", "review_aid_vessel")
+        require(summary["Review state"] == "attention_required", "review_aid_attention_required")
+        require(summary["Approved assessment version"] == "None", "review_aid_no_approval")
+        require(review_aid_rows(workbook, "Approved Assessment") == [
+            ["Section", "Approved text", "Sources"],
+        ], "review_aid_no_unapproved_sections")
+        outstanding = review_aid_rows(workbook, "Outstanding Evidence")
+        require(outstanding[0] == ["Document", "Priority", "Status", "Reason"],
+                "review_aid_outstanding_headers")
+        for policy in missing_policy:
+            require(any(row[:3] == [policy["document_label"], policy["priority"], policy["status"]]
+                        for row in outstanding[1:]), "review_aid_missing_policy")
+        manifest = dict(review_aid_rows(workbook, "Export Manifest")[1:])
+        require(manifest["Review aid only"] == "true", "review_aid_only_disclosure")
+        require(manifest["Generation note"] == "Fictional MT ORION preliminary review aid only.",
+                "review_aid_generation_note")
 
 
 def main() -> None:
@@ -132,9 +184,10 @@ def main() -> None:
             "status": "triage", "reason": "Fictional manual-only review rehearsal.",
         }), "triage")
         rules = result(request.get(endpoint + "/rules"), "requirements")
-        require(rules["readiness"]["state"] == "not_ready" and any(
-            x["document_type"] == "policy" and x["status"] not in ("accepted", "under_review")
-            for x in rules["requirements"]), "missing_policy")
+        missing_policy = [x for x in rules["requirements"]
+                          if x["document_type"] == "policy"
+                          and x["status"] not in ("accepted", "under_review")]
+        require(rules["readiness"]["state"] == "not_ready" and bool(missing_policy), "missing_policy")
         denied = request.post(endpoint + "/initial-assessment/generate", data={"allow_if_not_ready": False})
         require(denied.status == 409, "ordinary_assessment_blocked")
         assessment = result(request.post(endpoint + "/initial-assessment/generate", data={
@@ -167,6 +220,7 @@ def main() -> None:
                 and sha256(download.body()).hexdigest() == export["file_hash"]
                 and download.headers.get("x-claim-pack-snapshot-sha256") == export["snapshot_hash"],
                 "immutable_review_aid")
+        verify_review_aid(download.body(), missing_policy)
         browser.close()
 
     report = {
