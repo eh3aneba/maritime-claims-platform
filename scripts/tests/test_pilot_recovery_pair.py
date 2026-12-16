@@ -319,29 +319,39 @@ class PilotRecoveryPairTests(unittest.TestCase):
             original_open = tarfile.open
             calls = []
 
+            blocked = []
+
             def race_at_tar_parse(*args, **kwargs):
                 calls.append(True)
                 self.assertIsNotNone(
                     kwargs.get("fileobj"),
                     "Evidence TAR must be parsed from its hashed file descriptor",
                 )
-                os.replace(replacement, archive)
+                try:
+                    os.replace(replacement, archive)
+                except PermissionError as exc:
+                    if os.name == "nt" and exc.winerror in (5, 32):
+                        blocked.append(exc.winerror)
+                    raise
                 return original_open(*args, **kwargs)
 
             with patch("pilot_recovery_pair.tarfile.open", side_effect=race_at_tar_parse):
-                with self.assertRaisesRegex(
-                    RecoveryEvidenceError, "Evidence archive changed during verification"
-                ):
+                with self.assertRaises(RecoveryEvidenceError) as caught:
                     observe(
                         db_dump=dump, evidence_archive=archive, release_sha=SHA,
                         quiescence_ref="change-001",
                     )
             self.assertEqual(len(calls), 1)
-            # The source pathname now resolves to the replacement, but no
-            # recovery manifest was emitted for either mixed file identity.
-            self.assertNotEqual(
-                hashlib.sha256(archive.read_bytes()).hexdigest(), prior_digest,
-            )
+            if blocked:
+                self.assertEqual(str(caught.exception), "Evidence archive could not be parsed safely")
+                self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), prior_digest)
+                self.assertTrue(replacement.exists())
+                # A successful replacement after close distinguishes sharing
+                # denial from a fixture with no write access to this directory.
+                os.replace(replacement, archive)
+            else:
+                self.assertEqual(str(caught.exception), "Evidence archive changed during verification")
+            self.assertNotEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), prior_digest)
 
     def test_inplace_archive_mutation_during_parse_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -482,10 +492,13 @@ class PilotRecoveryPairTests(unittest.TestCase):
             create, _ = self._commands(dump, archive, path)
             self.assertEqual(main(create), 0)
 
+            pristine = path.read_bytes()
             original_fstat = os.fstat
             for change in ("append", "permissions"):
                 with self.subTest(change=change):
                     path.chmod(0o600)
+                    path.write_bytes(pristine)
+                    json.loads(path.read_bytes())
                     calls = []
 
                     def mutate_before_post_read_fstat(fd):
@@ -498,21 +511,24 @@ class PilotRecoveryPairTests(unittest.TestCase):
                                 finally:
                                     os.close(write_fd)
                             else:
-                                path.chmod(0o644)
+                                # Windows chmod toggles read-only, not NTFS ACLs.
+                                path.chmod(0o400 if os.name == "nt" else 0o644)
                         return original_fstat(fd)
 
-                    with patch(
-                        "pilot_recovery_pair.os.fstat",
-                        side_effect=mutate_before_post_read_fstat,
-                    ):
-                        with self.assertRaisesRegex(
-                            RecoveryEvidenceError,
-                            "recovery record changed during verification",
+                    try:
+                        with patch(
+                            "pilot_recovery_pair.os.fstat",
+                            side_effect=mutate_before_post_read_fstat,
                         ):
-                            from pilot_recovery_pair import _read_private_record
-                            _read_private_record(path)
-                    self.assertEqual(len(calls), 2)
-                    path.chmod(0o600)
+                            with self.assertRaisesRegex(
+                                RecoveryEvidenceError,
+                                "recovery record changed during verification",
+                            ):
+                                from pilot_recovery_pair import _read_private_record
+                                _read_private_record(path)
+                        self.assertEqual(len(calls), 2)
+                    finally:
+                        path.chmod(0o600)
 
     def test_artifact_readers_reject_incomplete_bytes_with_stable_metadata(self):
         """An intact-looking JSON or TAR must not pass a truncated read."""
