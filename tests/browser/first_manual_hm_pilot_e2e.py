@@ -69,9 +69,16 @@ def verify_review_aid(payload: bytes, missing_policy: list[dict]) -> None:
         require(summary["Vessel"] == "MT ORION", "review_aid_vessel")
         require(summary["Review state"] == "attention_required", "review_aid_attention_required")
         require(summary["Approved assessment version"] == "None", "review_aid_no_approval")
-        require(review_aid_rows(workbook, "Approved Assessment") == [
-            ["Section", "Approved text", "Sources"],
-        ], "review_aid_no_unapproved_sections")
+        # XLSX may contain physically present blank/styled rows. They are not
+        # assessment findings. Check the header independently and reject any
+        # nonempty cell in subsequent rows, without normalizing actual content.
+        assessment_rows = review_aid_rows(workbook, "Approved Assessment")
+        require(bool(assessment_rows), "review_aid_assessment_header_missing")
+        header, *body = assessment_rows
+        require(header[:3] == ["Section", "Approved text", "Sources"]
+                and not any(header[3:]), "review_aid_assessment_header")
+        require(not any(value != "" for row in body for value in row),
+                "review_aid_no_unapproved_sections")
         outstanding = review_aid_rows(workbook, "Outstanding Evidence")
         require(outstanding[0] == ["Document", "Priority", "Status", "Reason"],
                 "review_aid_outstanding_headers")
